@@ -9,6 +9,7 @@ import AssetPickerModal from "@/components/workbench/AssetPickerModal"
 import PromptPickerModal from "@/components/workbench/PromptPickerModal"
 import ResultLocalEditDialog from "@/components/workbench/ResultLocalEditDialog"
 import WorkbenchPromptEditor from "@/components/workbench/WorkbenchPromptEditor"
+import { getLearningSummary } from "@/lib/product-prototype.mjs"
 import ProductPickerModal, { getProductReferenceImage } from "@/components/workbench/ProductPickerModal"
 import { ColorConstraintChips } from "@/components/workbench/ColorConstraintPicker"
 import {
@@ -274,6 +275,8 @@ export default function BuyerShowPage() {
         name: selectedProduct.name,
         category: selectedProduct.category,
         source: selectedProduct.source || "商品智库",
+        learningGroups: structuredClone(selectedProduct.learningGroups || []),
+        images: structuredClone(selectedProduct.images || []),
       } : null,
       categoryId: category.categoryId || category.name,
       sceneId,
@@ -548,7 +551,7 @@ function ConfigPanel(p) {
         />
 
         <Module title="商品与场景" action={<button onClick={p.onManage} className="inline-flex items-center gap-1 text-xs px-2.5 h-7 rounded-md border transition-colors hover:border-[var(--brand-primary)]" style={{ borderColor: "var(--border-base)", color: "var(--text-body)" }}><Settings size={13} /> 管理场景</button>}>
-          <ProductSource product={p.selectedProduct} onOpen={p.onOpenProductPicker} onClear={p.onClearProduct} />
+          <ProductSource product={p.selectedProduct} onOpen={p.onOpenProductPicker} onClear={p.onClearProduct} /><p className="mt-2 text-xs leading-5 text-[var(--warning)]">{getLearningSummary(p.selectedProduct)}</p>
           <SubLabel text="平台品类" hint={p.category ? "已选品类 · 可继续选场景" : "按商品智库统一品类选择场景"} className="mt-4" />
           <div className="relative">
             <button onClick={() => setCatOpen((v) => !v)} className="w-full flex items-center justify-between h-11 px-3 rounded-lg border text-sm" style={{ borderColor: catOpen ? "var(--brand-primary)" : "var(--border-base)" }}>

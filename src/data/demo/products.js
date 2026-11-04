@@ -353,3 +353,11 @@ export const initialProducts = [
 export function cloneInitialProducts() {
   return JSON.parse(JSON.stringify(initialProducts))
 }
+
+// Synthetic restoration output; production image generation is outside this prototype.
+export function createLearningCandidates(groupId, round = Date.now()) {
+  return [
+    { id: `${groupId}-a-${round}`, label: "还原候选 A", src: "/assets/layout-square-1.png", status: "success", groupId },
+    { id: `${groupId}-b-${round}`, label: "还原候选 B", src: "/assets/layout-square-2.png", status: "success", groupId },
+  ]
+}

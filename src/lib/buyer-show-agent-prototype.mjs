@@ -130,7 +130,7 @@ export function createBuyerShowAgentTask(draft, options = {}) {
     phase: "understanding",
     progress: 8,
     draft: clone(draft),
-    productSnapshot: { id: draft.product.id, name: draft.product.name, sku: draft.product.sku, variant: draft.product.variant, versionId: productVersion, facts: clone(draft.product.facts || []), images: clone(draft.product.images || []) },
+    productSnapshot: { id: draft.product.id, name: draft.product.name, sku: draft.product.sku, variant: draft.product.variant, versionId: productVersion, facts: clone(draft.product.facts || []), images: clone(draft.product.images || []), learningGroups: clone(draft.product.learningGroups || []) },
     evidenceAnalysis: analysis.evidenceAnalysis,
     learningResult: { status: "completed", summary: "已基于当前已确认商品快照完成本任务学习，未知信息未写入商品事实。" },
     gaps: analysis.gaps,

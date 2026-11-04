@@ -1,12 +1,13 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useMemo, useState, useSyncExternalStore } from "react"
 import { CheckCircle2, Search } from "lucide-react"
 import SafeImage from "@/components/SafeImage"
 import WorkbenchPickerDialog from "@/components/workbench/WorkbenchPickerDialog"
 import { WorkbenchButton } from "@/components/workbench/Workbench"
-import { initialProducts, productCategoryOptions } from "@/data/demo/products"
-import { canViewProduct, getProductDisplayStatus } from "@/lib/product-prototype.mjs"
+import { productCategoryOptions } from "@/data/demo/products"
+import { getServerProductState, readProductState, subscribeProductState } from "@/lib/product-demo-store"
+import { getLearningSummary, canViewProduct, getProductDisplayStatus } from "@/lib/product-prototype.mjs"
 
 export function getProductReferenceImage(product) {
   const confirmed = product?.candidates?.find((candidate) => candidate.selected && candidate.status === "success" && candidate.src)
@@ -20,11 +21,15 @@ export function getProductReferenceImage(product) {
     source: "商品智库",
     sourceType: "product-library",
     productId: product.id,
+    learningGroups: product.learningGroups || [],
+    evidenceImages: product.images || [],
+    learningSummary: getLearningSummary(product),
     versionId: product.versions?.at(-1)?.id || "confirmed",
   }
 }
 
 export function hasValidProductConfirmation(product) {
+  if (product?.learningGroups?.length) return product.status !== "archived" && product.learningGroups.some((group) => group.status === "confirmed" && group.candidates.some((candidate) => candidate.selected && candidate.status === "success" && candidate.src))
   return product?.status === "confirmed"
     && (product.candidates?.some((candidate) => candidate.status === "success" && candidate.selected && candidate.src)
       || product.versions?.some((version) => /确认/.test(version.label || "")))
@@ -45,7 +50,7 @@ const statusToneStyles = {
 }
 
 export default function ProductPickerModal({
-  products = initialProducts,
+  products = [],
   onClose,
   onSelect,
   title = "选择商品",
@@ -55,18 +60,20 @@ export default function ProductPickerModal({
   role = "member",
   width = "820px",
 }) {
+  const storedProducts = useSyncExternalStore(subscribeProductState, readProductState, getServerProductState)
+  const availableProducts = useMemo(() => [...storedProducts, ...products.filter((item) => !storedProducts.some((stored) => stored.id === item.id))], [storedProducts, products])
   const [library, setLibrary] = useState("personal")
   const [query, setQuery] = useState("")
   const [category, setCategory] = useState("all")
   const filteredProducts = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase()
-    return products.filter((product) => {
+    return availableProducts.filter((product) => {
       if (!hasValidProductConfirmation(product) || !canViewProduct(product, role, userId)) return false
       if (!isInLibrary(product, library, userId)) return false
       const matchesQuery = !normalizedQuery || `${product.name} ${product.category} ${product.source || ""}`.toLowerCase().includes(normalizedQuery)
       return matchesQuery && (category === "all" || product.category === category)
     })
-  }, [category, library, products, query, role, userId])
+  }, [category, library, availableProducts, query, role, userId])
 
   return (
     <WorkbenchPickerDialog
@@ -103,7 +110,7 @@ export default function ProductPickerModal({
                 <span className="min-w-0">
                 <span className="flex flex-wrap items-center gap-1.5"><strong className="block truncate text-sm text-[var(--text-title)]">{product.name}</strong><span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold" style={statusToneStyles[displayStatus.tone] || statusToneStyles.neutral}>{displayStatus.tone === "success" && <CheckCircle2 size={12} />}{displayStatus.label}</span></span>
                   <span className="mt-1 block truncate text-xs text-[var(--text-secondary)]">{product.category} · {product.source || "商品智库"}</span>
-                  <span className="mt-2 block line-clamp-2 text-xs leading-5 text-[var(--text-body)]">{product.factSummary || product.description || "已完成商品事实确认，可用于生成与替换。"}</span>
+                  <span className="mt-2 block line-clamp-2 text-xs leading-5 text-[var(--text-body)]">{getLearningSummary(product) || product.factSummary || product.description || "已完成商品事实确认，可用于生成与替换。"}</span>
                 </span>
               </button>
             )

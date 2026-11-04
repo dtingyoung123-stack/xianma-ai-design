@@ -46,6 +46,7 @@ import {
   productDisplayStatusMeta,
   transitionProduct,
 } from "@/lib/product-prototype.mjs"
+import { getLearningSummary } from "@/lib/product-prototype.mjs"
 import { CoverageSummary, ProductReviewDialog, ProductRoleSwitch, ProductStatusBadge } from "@/app/products/_components/ProductPrototypeUi"
 
 const scopeOptions = [
@@ -206,7 +207,7 @@ function ProductCard({ product, role, onAdjust, onSubmitTeam, onCancelTeam, onRe
       <div className="flex flex-1 flex-col p-3.5">
         <Link href={`/products/${product.id}?role=${role}`} className="min-w-0"><h2 className="truncate text-[15px] font-semibold text-[var(--text-title)]" title={product.name}>{product.name}</h2></Link>
         <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--text-secondary)]"><span>{product.category}</span><span aria-hidden="true">·</span><span>{product.source}</span></div>
-        <div className="mt-3"><CoverageSummary coverage={product.coverage} compact /></div>
+        <div className="mt-3"><CoverageSummary coverage={product.coverage} compact /><p className="mt-2 text-xs leading-5 text-[var(--text-secondary)]">{getLearningSummary(product)}</p></div>
         <dl className="mt-3 grid grid-cols-[64px_1fr] gap-x-2 gap-y-1.5 text-xs"><dt className="text-[var(--text-secondary)]">归属</dt><dd className="truncate text-[var(--text-body)]">{product.orgName}</dd><dt className="text-[var(--text-secondary)]">更新</dt><dd className="text-[var(--text-body)]">{product.updatedAt}</dd></dl>
         <div className="mt-4 flex flex-wrap items-center gap-2 border-t pt-3" style={{ borderColor: "var(--border-light)" }}>
           {continueAllowed && <Link href={continueHref} className="inline-flex h-8 items-center gap-1 rounded-md bg-[var(--brand-primary)] px-2.5 text-xs font-semibold text-white">继续处理</Link>}

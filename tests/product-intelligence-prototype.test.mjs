@@ -13,6 +13,9 @@ import {
   filterProducts,
   getProductDisplayStatusKey,
   transitionProduct,
+  buildLearningGroups,
+  updateLearningGroup,
+  getLearningSummary,
 } from "../src/lib/product-prototype.mjs"
 
 const baseProduct = {
@@ -166,7 +169,7 @@ test("product learning uses a single flow panel and embeds output stages", async
   assert.match(learningClient, /step === 1 && <WorkbenchPanel>/)
   assert.match(learningClient, /图片证据与资料覆盖/)
   assert.match(learningClient, /step === 3 && <WorkbenchModule title=\{getOutputTitle\(step\)\}/)
-  assert.match(learningClient, /step === 4 && <WorkbenchModule title=\{getOutputTitle\(step\)\}/)
+  assert.match(learningClient, /step === 4 && <LearningGroupResults/)
   assert.match(learningClient, /const inputLocked = taskStatus === "running" \|\| candidates\.length > 0/)
   assert.match(imageQueue, /readOnly = false/)
   assert.match(imageQueue, /disabled=\{full \|\| readOnly\}/)
@@ -181,4 +184,63 @@ test("product learning supports paste supplements and import replacement choice"
   assert.match(learningClient, /pendingImport/)
   assert.match(learningClient, /不替换，保留当前内容/)
   assert.match(learningClient, /替换当前内容/)
+})
+
+
+test("evidence groups deduplicate views and allow one image to describe multiple details", () => {
+  const groups = buildLearningGroups([
+    { id: "front-1", learningLabels: "正面闭合，搭扣细节" },
+    { id: "front-2", learningLabels: "正面闭合" },
+    { id: "open", learningLabels: "正面展开" },
+  ])
+  assert.equal(groups.length, 3)
+  assert.deepEqual(groups[0].evidenceIds, ["front-1", "front-2"])
+  assert.deepEqual(groups[1].evidenceIds, ["front-1"])
+  assert.equal(groups[2].label, "正面展开")
+})
+
+test("partial confirmation and correction preserve other groups, scope and original evidence", () => {
+  const product = { ...baseProduct, scope: "team", teamReviewStatus: "approved", images: [{ id: "evidence" }], learningGroups: [
+    { id: "front", label: "正面", evidenceIds: ["evidence"], status: "pending", candidates: [{ id: "front-a", status: "success", src: "/front.png" }] },
+    { id: "side", label: "侧面", evidenceIds: [], status: "pending", candidates: [{ id: "side-a", status: "success", src: "/side.png" }] },
+  ] }
+  const confirmed = updateLearningGroup(product, "front", "confirm", "front-a")
+  assert.equal(confirmed.status, "confirmed")
+  assert.equal(confirmed.scope, "team")
+  assert.equal(confirmed.teamReviewStatus, "approved")
+  assert.match(getLearningSummary(confirmed), /部分可用.*1\/2/)
+  const corrected = updateLearningGroup(confirmed, "side", "correct")
+  assert.equal(corrected.status, "confirmed")
+  assert.deepEqual(corrected.learningGroups[0], confirmed.learningGroups[0])
+  assert.deepEqual(corrected.images, product.images)
+  assert.equal(corrected.learningGroups[1].status, "needs_correction")
+  assert.throws(() => updateLearningGroup(product, "front", "confirm", "side-a"), /有效候选图/)
+  assert.throws(() => updateLearningGroup(product, "missing", "confirm", "front-a"), /不存在/)
+})
+
+
+test("details sharing an overall result require their own confirmation", () => {
+  const front = { id: "front", label: "正面", status: "confirmed", evidenceIds: ["e1"], candidates: [{ id: "a", src: "/front.png", status: "success", selected: true }] }
+  const product = { ...baseProduct, learningGroups: [front, { id: "detail", label: "搭扣", status: "pending", verificationGroupId: "front", evidenceIds: ["e1"], candidates: [] }] }
+  const next = updateLearningGroup(product, "detail", "confirm", "a")
+  assert.equal(product.learningGroups[1].status, "pending")
+  assert.equal(next.learningGroups[1].status, "confirmed")
+  assert.equal(next.learningGroups[1].candidates[0].groupId, "detail")
+  assert.deepEqual(next.learningGroups[0], front)
+  assert.match(getLearningSummary(next), /全部已确认/)
+})
+
+
+test("unlabelled evidence participates in learning without inventing a view", () => {
+  const groups = buildLearningGroups([{ id: "unknown", type: "未标注" }, { id: "front", type: "正面" }])
+  assert.equal(groups[0].systemAnalysis, true)
+  assert.deepEqual(groups[0].evidenceIds, ["unknown"])
+  assert.equal(groups[1].label, "正面")
+  assert.equal(groups[0].verificationGroupId, "")
+})
+
+test("system shares detail verification only with matching overall evidence", () => {
+  const groups = buildLearningGroups([{ id: "same", learningLabels: "正面，搭扣细节" }, { id: "texture", type: "材质花纹" }])
+  assert.equal(groups[1].verificationGroupId, groups[0].id)
+  assert.equal(groups[2].verificationGroupId, "")
 })

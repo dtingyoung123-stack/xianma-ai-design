@@ -303,3 +303,56 @@ export function filterProducts(products, { scope, role, userId = "demo-member", 
     return true
   })
 }
+
+// Learning groups are independent evidence-backed views, states or details.
+export function buildLearningGroups(images = []) {
+  const groups = []
+  for (const image of images) {
+    // 用户可以保留“未标注”；这类图片仍进入学习，由系统在后续任务中分析视角、状态和细节。
+    const rawLabels = image.learningLabels || image.learningLabel || image.type || "未标注"
+    const labels = rawLabels.split(/[，,；;]/).map((label) => label.trim()).filter(Boolean)
+    for (const label of labels) {
+      const systemAnalysis = label === "未标注" || label === "待分类"
+      const groupLabel = systemAnalysis ? "未标注（系统分析）" : label
+      let group = groups.find((item) => item.label === groupLabel)
+      if (!group) {
+        group = { id: `learning-${groups.length + 1}`, label: groupLabel, evidenceIds: [], status: "pending", candidates: [], systemAnalysis }
+        groups.push(group)
+      }
+      group.evidenceIds.push(image.id)
+    }
+  }
+  return planLearningVerification(groups)
+}
+
+export function planLearningVerification(groups) {
+  return groups.map((group) => {
+    // 原型只在细节与整体具有完全相同证据时安排共用结果；无法判断时保守独立还原。
+    const overall = /细节|材质|花纹|特写/.test(group.label) && groups.find((item) =>
+      item.id !== group.id && !item.systemAnalysis && !/细节|材质|花纹|特写/.test(item.label) &&
+      item.evidenceIds.length === group.evidenceIds.length && item.evidenceIds.every((id) => group.evidenceIds.includes(id)))
+    return { ...group, verificationGroupId: overall ? overall.id : "" }
+  })
+}
+
+export function getLearningSummary(product) {
+  const groups = product?.learningGroups || []
+  if (!groups.length) return ""
+  const confirmed = groups.filter((group) => group.status === "confirmed")
+  const gaps = groups.filter((group) => group.status !== "confirmed")
+  return `${confirmed.length === groups.length ? "全部已确认" : confirmed.length ? "部分可用" : "待确认"} · 已确认 ${confirmed.length}/${groups.length} 项。${confirmed.length ? `已确认：${confirmed.map((group) => group.label).join("、")}。` : ""}${gaps.length ? `待核对：${gaps.map((group) => group.label).join("、")}；生成时结合原始资料，请重点核对这些部分。` : ""}`
+}
+
+export function updateLearningGroup(product, groupId, action, candidateId) {
+  const group = product.learningGroups?.find((item) => item.id === groupId)
+  if (!group) throw new Error("学习内容不存在")
+  const candidates = group.candidates.length ? group.candidates : product.learningGroups.find((item) => item.id === group.verificationGroupId)?.candidates || []
+  if (action === "confirm" && !candidates.some((item) => item.id === candidateId && item.status === "success" && item.src)) throw new Error("请选择有效候选图")
+  const learningGroups = product.learningGroups.map((item) => item.id !== groupId ? item : {
+    ...item,
+    status: action === "confirm" ? "confirmed" : action === "correct" ? "needs_correction" : "pending",
+    candidates: candidates.map((candidate) => ({ ...candidate, groupId, selected: action === "confirm" && candidate.id === candidateId })),
+  })
+  const anyConfirmed = learningGroups.some((item) => item.status === "confirmed")
+  return { ...product, learningGroups, candidates: learningGroups.flatMap((item) => item.candidates), status: anyConfirmed ? "confirmed" : "pending_confirmation" }
+}

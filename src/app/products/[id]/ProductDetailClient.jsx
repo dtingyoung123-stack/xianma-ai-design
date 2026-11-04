@@ -18,6 +18,7 @@ import {
   RotateCcw,
   Sparkles,
 } from "lucide-react"
+import { createLearningCandidates } from "@/data/demo/products"
 import SafeImage from "@/components/SafeImage"
 import ImagePreviewModal from "@/components/workbench/ImagePreviewModal"
 import {
@@ -41,8 +42,11 @@ import {
   canViewProduct,
   canSubmitProductForTeam,
   transitionProduct,
+  updateLearningGroup,
+  getLearningSummary,
 } from "@/lib/product-prototype.mjs"
 import {
+  LearningGroupResults,
   CandidateGrid,
   CoveragePanel,
   CoverageSummary,
@@ -89,6 +93,17 @@ export default function ProductDetailClient({ productId }) {
     return () => window.clearTimeout(timer)
   }, [product, regenerating])
 
+  useEffect(() => {
+    if (!product?.learningGroups?.some((group) => group.status === "running")) return undefined
+    const timer = window.setTimeout(() => {
+      updateStoredProduct(product.id, (current) => {
+        const learningGroups = current.learningGroups.map((group) => group.status === "running" ? { ...group, status: "pending", verificationGroupId: "", candidates: createLearningCandidates(group.id) } : group)
+        return { ...current, learningGroups, candidates: learningGroups.flatMap((group) => group.candidates), status: learningGroups.some((group) => group.status === "confirmed") ? "confirmed" : "pending_confirmation" }
+      })
+    }, 1800)
+    return () => window.clearTimeout(timer)
+  }, [product])
+
   if (!product) return <DetailMissing />
   if (!canViewProduct(product, role)) return <DetailForbidden role={role} onRoleChange={changeRole} />
 
@@ -109,7 +124,29 @@ export default function ProductDetailClient({ productId }) {
     updateProduct("confirm", { candidateId: activeCandidateId, at: "2026-09-02 16:42" }, "商品已确认，保留在个人库，可提交团队审批。")
   }
 
+  function updateGroup(groupId, action, candidateId) {
+    updateStoredProduct(product.id, (current) => {
+      if (action === "retry") return { ...current, learningGroups: current.learningGroups.map((group) => group.id === groupId ? { ...group, status: "running" } : group) }
+      const next = updateLearningGroup(current, groupId, action, candidateId)
+      return { ...next, versions: [...(current.versions || []), { id: `version-${Date.now()}`, label: "分项确认版本", learningGroups: structuredClone(next.learningGroups), images: structuredClone(next.images), note: getLearningSummary(next), createdAt: new Date().toISOString() }] }
+    })
+    setToast(action === "retry" ? "正在重新还原此项，其他结果保留。" : "本项已确认。")
+  }
+
   function submitCorrection(correction) {
+    if (correctionCandidate.groupId) {
+      updateStoredProduct(product.id, (current) => {
+        const next = updateLearningGroup(current, correctionCandidate.groupId, "correct")
+        const added = correction.evidenceImages || []
+        next.images = [...current.images, ...added]
+        next.learningGroups = next.learningGroups.map((group) => group.id === correctionCandidate.groupId ? { ...group, evidenceIds: [...group.evidenceIds, ...added.map((image) => image.id)] } : group)
+        return { ...next, corrections: [...(current.corrections || []), { ...correction, groupId: correctionCandidate.groupId, candidateId: correctionCandidate.id, createdAt: new Date().toISOString() }] }
+      })
+      setCorrectionCandidate(null)
+      setToast("本项需纠正，其他已确认内容继续可用。")
+      return
+    }
+
     const correctionRecord = { id: `correction-${Date.now()}`, candidateId: correctionCandidate.id, ...correction, createdAt: "2026-09-02 16:43" }
     updateStoredProduct(product.id, (current) => transitionProduct(current, "correction", { correction: correctionRecord, at: "2026-09-02 16:43" }))
     setCorrectionCandidate(null)
@@ -147,7 +184,7 @@ export default function ProductDetailClient({ productId }) {
             <div className="aspect-[4/3] bg-[var(--gray-100)]">
               {previewImages[0]?.src ? <button type="button" onClick={() => setPreviewIndex(0)} className="h-full w-full"><SafeImage src={previewImages[0].src} alt={product.name} className="h-full w-full object-contain" /></button> : <div className="grid h-full place-items-center text-[var(--text-disabled)]"><ImagePlus size={34} /></div>}
             </div>
-            <div className="border-t p-3" style={{ borderColor: "var(--border-base)" }}><CoverageSummary coverage={product.coverage} /></div>
+            <div className="border-t p-3" style={{ borderColor: "var(--border-base)" }}><CoverageSummary coverage={product.coverage} /><p className="mt-2 text-xs leading-5 text-[var(--text-secondary)]">{getLearningSummary(product)}</p></div>
           </section>
           <section className="rounded-lg border p-3" style={{ borderColor: "var(--border-base)" }}>
             <h3 className="text-sm font-semibold text-[var(--text-title)]">基础信息</h3>
@@ -177,8 +214,9 @@ export default function ProductDetailClient({ productId }) {
           {product.status === "archived" && <div className="flex items-start gap-2 rounded-lg bg-[var(--gray-100)] p-3 text-sm leading-6 text-[var(--text-body)]"><Archive size={16} className="mt-1 shrink-0" />该商品已归档，不再出现在正常商品选择入口；历史证据、版本和纠错记录仍保留。</div>}
           {regenerating && <RegeneratingState />}
           {!regenerating && <>
-            <CoveragePanel facts={product.facts || []} onEvidence={(fact) => setPreviewIndex(Math.max(0, product.images.findIndex((image) => fact.evidenceIds.includes(image.id))))} />
-            {product.candidates?.length ? <section><div className="mb-3 flex items-center justify-between gap-3"><div><h3 className="text-sm font-semibold text-[var(--text-title)]">标准商品还原候选</h3><p className="mt-1 text-xs text-[var(--text-secondary)]">两张候选使用同一商品事实与证据约束。</p></div>{canConfirm && <WorkbenchButton disabled={!activeCandidateId} onClick={confirmProduct}><Check size={15} />确认商品</WorkbenchButton>}</div><CandidateGrid candidates={product.candidates} selectedId={activeCandidateId} onSelect={setSelectedCandidateId} onPreview={(candidate) => setPreviewIndex(product.images.length + product.candidates.filter((item) => item.src).findIndex((item) => item.id === candidate.id))} onRetry={(candidate) => updateProduct("retry_candidate", { candidateId: candidate.id, at: "2026-09-02 16:41" }, "失败候选已重新生成。")}/>{canConfirm && selectedCandidate && <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3" style={{ borderColor: "var(--border-base)" }}><span className="text-sm text-[var(--text-secondary)]">候选存在具体差异时，可以圈选错误区域继续纠正。</span><WorkbenchButton variant="soft" onClick={() => setCorrectionCandidate(selectedCandidate)}>圈选纠错</WorkbenchButton></div>}</section> : <NoCandidate product={product} />}
+            {!product.learningGroups?.length && <CoveragePanel facts={product.facts || []} onEvidence={(fact) => setPreviewIndex(Math.max(0, product.images.findIndex((image) => fact.evidenceIds.includes(image.id))))} />}
+            {product.learningGroups?.length ? <LearningGroupResults product={product} editable={(role === "system_admin" || product.ownerId === "demo-member") && product.status !== "archived" && product.teamReviewStatus !== "pending" && product.publicReviewStatus !== "pending"} onUpdate={updateGroup} onCorrect={setCorrectionCandidate} onPreview={(image) => setPreviewIndex(previewImages.findIndex((item) => item.id === image.id))} /> : product.candidates?.length ? <section><div className="mb-3 flex items-center justify-between gap-3"><div><h3 className="text-sm font-semibold text-[var(--text-title)]">标准商品还原候选</h3><p className="mt-1 text-xs text-[var(--text-secondary)]">两张候选使用同一商品事实与证据约束。</p></div>{canConfirm && <WorkbenchButton disabled={!activeCandidateId} onClick={confirmProduct}><Check size={15} />确认商品</WorkbenchButton>}</div><CandidateGrid candidates={product.candidates} selectedId={activeCandidateId} onSelect={setSelectedCandidateId} onPreview={(candidate) => setPreviewIndex(product.images.length + product.candidates.filter((item) => item.src).findIndex((item) => item.id === candidate.id))} onRetry={(candidate) => updateProduct("retry_candidate", { candidateId: candidate.id, at: "2026-09-02 16:41" }, "失败候选已重新生成。")}/>{canConfirm && selectedCandidate && <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3" style={{ borderColor: "var(--border-base)" }}><span className="text-sm text-[var(--text-secondary)]">候选存在具体差异时，可以圈选错误区域继续纠正。</span><WorkbenchButton variant="soft" onClick={() => setCorrectionCandidate(selectedCandidate)}>圈选纠错</WorkbenchButton></div>}</section> : <NoCandidate product={product} />}
+            {product.learningGroups?.length > 0 && <details className="mt-4"><summary className="cursor-pointer text-sm font-semibold text-[var(--text-title)]">查看商品信息与证据覆盖</summary><div className="mt-3"><CoveragePanel facts={product.facts || []} onEvidence={(fact) => setPreviewIndex(Math.max(0, product.images.findIndex((image) => fact.evidenceIds.includes(image.id))))} /></div></details>}
             <HistorySection product={product} />
           </>}
         </WorkbenchScroll>

@@ -33,10 +33,10 @@ import {
   WorkbenchScroll,
   WorkbenchShell,
 } from "@/components/workbench/Workbench"
-import { demoProductAssets, productCategoryOptions } from "@/data/demo/products"
+import { createLearningCandidates, demoProductAssets, productCategoryOptions } from "@/data/demo/products"
 import { addStoredProduct, getServerProductState, readProductState, subscribeProductState, updateStoredProduct } from "@/lib/product-demo-store"
-import { transitionProduct } from "@/lib/product-prototype.mjs"
-import { CandidateGrid, CoveragePanel, CoverageSummary, ProductCorrectionDialog } from "@/app/products/_components/ProductPrototypeUi"
+import { buildLearningGroups, planLearningVerification, updateLearningGroup } from "@/lib/product-prototype.mjs"
+import { LearningGroupEditor, LearningGroupResults, CandidateGrid, CoveragePanel, CoverageSummary, ProductCorrectionDialog } from "@/app/products/_components/ProductPrototypeUi"
 
 const steps = [
   { id: 1, label: "添加商品资料", icon: ImagePlus },
@@ -66,8 +66,8 @@ export default function ProductLearningClient() {
 
 function ProductLearningSession({ resumeId, initialProduct }) {
   const router = useRouter()
-  const [step, setStep] = useState(() => getResumeStep(initialProduct?.status))
-  const [maxStep, setMaxStep] = useState(() => getResumeStep(initialProduct?.status))
+  const [step, setStep] = useState(() => initialProduct?.learningGroups?.some((group) => group.status === "running") ? 3 : getResumeStep(initialProduct?.status))
+  const [maxStep, setMaxStep] = useState(() => initialProduct?.learningGroups?.some((group) => group.status === "running") ? 3 : getResumeStep(initialProduct?.status))
   const [inputMode, setInputMode] = useState(initialProduct?.source === "商品链接" ? "link" : "upload")
   const [name, setName] = useState(initialProduct?.name || "")
   const [category, setCategory] = useState(initialProduct?.category || "护具类")
@@ -75,14 +75,17 @@ function ProductLearningSession({ resumeId, initialProduct }) {
   const [sourceUrl, setSourceUrl] = useState(initialProduct?.sourceUrl || "")
   const [linkStatus, setLinkStatus] = useState(initialProduct?.status === "import_failed" ? "error" : "idle")
   const [images, setImages] = useState(initialProduct?.images || [])
+  const [learningGroups, setLearningGroups] = useState(() => initialProduct?.learningGroups?.length ? initialProduct.learningGroups : initialProduct?.candidates?.length ? [{ id: "legacy-view", label: "原确认视角", evidenceIds: (initialProduct.images || []).map((image) => image.id), status: initialProduct.candidates.some((candidate) => candidate.selected) ? "confirmed" : "pending", candidates: initialProduct.candidates.map((candidate) => ({ ...candidate, groupId: "legacy-view" })) }] : [])
+  const [versions, setVersions] = useState(initialProduct?.versions || [])
+  const [corrections, setCorrections] = useState(initialProduct?.corrections || [])
+  const [retryGroupId, setRetryGroupId] = useState(initialProduct?.retryGroupId || initialProduct?.learningGroups?.find((group) => group.status === "running")?.id || null)
   const [facts, setFacts] = useState(initialProduct?.facts || emptyFacts)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [previewIndex, setPreviewIndex] = useState(null)
   const [pendingImport, setPendingImport] = useState(null)
-  const [taskStatus, setTaskStatus] = useState(initialProduct?.status === "restoring" ? "running" : initialProduct?.candidates?.length ? "success" : "idle")
+  const [taskStatus, setTaskStatus] = useState(initialProduct?.status === "restoring" || initialProduct?.learningGroups?.some((group) => group.status === "running") ? "running" : initialProduct?.candidates?.length ? "success" : "idle")
   const [taskProgress, setTaskProgress] = useState(initialProduct?.taskProgress || 0)
   const [candidates, setCandidates] = useState(initialProduct?.candidates || [])
-  const [selectedCandidateId, setSelectedCandidateId] = useState(initialProduct?.candidates?.find((candidate) => candidate.selected)?.id || "")
   const [correctionCandidate, setCorrectionCandidate] = useState(null)
   const [toast, setToast] = useState("")
   const generatedId = useId()
@@ -101,14 +104,23 @@ function ProductLearningSession({ resumeId, initialProduct }) {
     return () => window.clearTimeout(timer)
   }, [toast])
 
-  const handleImageFiles = useCallback((files, source = "本地上传") => {
+  const handleImageFiles = useCallback(async (files, source = "本地上传") => {
     if (!files.length) return
     const available = Math.max(0, 16 - images.length)
     if (!available) return setToast("商品图片已达到 16 张上限。")
     const accepted = files.filter((file) => ["image/jpeg", "image/png", "image/webp"].includes(file.type) && file.size <= 20 * 1024 * 1024).slice(0, available)
     if (!accepted.length) return setToast("请添加 20MB 内的 JPG、PNG 或 WEBP 图片。")
-    const addedImages = accepted.map((file, index) => ({ id: `${source === "剪贴板" ? "paste" : "local"}-${Date.now()}-${index}`, title: source === "剪贴板" ? `粘贴图片 ${new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}` : file.name, name: file.name, src: URL.createObjectURL(file), size: `${Math.max(1, Math.round(file.size / 1024))} KB`, type: "待分类", source }))
+    let addedImages
+    try {
+      addedImages = await Promise.all(accepted.map((file, index) => new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve({ id: `local-${Date.now()}-${index}`, title: file.name, name: file.name, src: reader.result, size: `${Math.max(1, Math.round(file.size / 1024))} KB`, type: "待分类", source })
+        reader.onerror = reject
+        reader.readAsDataURL(file)
+      })))
+    } catch { return setToast("图片读取失败，请重新添加。") }
     setImages((current) => [...current, ...addedImages].slice(0, 16))
+    setLearningGroups([])
     if (accepted.length < files.length) setToast("部分图片未添加：仅支持 20MB 内的 JPG、PNG 或 WEBP。")
   }, [images.length])
 
@@ -130,29 +142,32 @@ function ProductLearningSession({ resumeId, initialProduct }) {
 
   const buildProduct = useCallback((overrides = {}) => {
     return {
+      ...initialProduct,
       id: productId,
       name: name.trim() || "未命名商品草稿",
       category,
       notes,
-      scope: "mine",
-      status: "draft",
+      scope: initialProduct?.scope || "mine",
+      status: initialProduct?.status || "draft",
       ownerId: "demo-member",
       ownerName: "商品运营示例账号",
       orgId: "org-product",
       orgName: "商品运营组",
-      visibleOrgIds: [],
+      visibleOrgIds: initialProduct?.visibleOrgIds || [],
       source: inputMode === "link" ? "商品链接" : "自主上传",
       sourceUrl: inputMode === "link" ? sourceUrl : "",
-      updatedAt: "2026-09-02 16:20",
+      updatedAt: new Date().toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false }),
       coverage,
       images,
       facts,
       candidates,
-      versions: initialProduct?.versions || [],
-      corrections: initialProduct?.corrections || [],
+      learningGroups,
+      retryGroupId,
+      versions,
+      corrections,
       ...overrides,
     }
-  }, [candidates, category, coverage, facts, images, initialProduct?.corrections, initialProduct?.versions, inputMode, name, notes, productId, sourceUrl])
+  }, [candidates, learningGroups, retryGroupId, versions, corrections, category, coverage, facts, images, initialProduct, inputMode, name, notes, productId, sourceUrl])
 
   const persistProduct = useCallback((overrides = {}) => {
     const product = buildProduct(overrides)
@@ -169,36 +184,43 @@ function ProductLearningSession({ resumeId, initialProduct }) {
     const interval = window.setInterval(() => setTaskProgress((current) => Math.min(current + 8, 92)), 180)
     const timer = window.setTimeout(() => {
       window.clearInterval(interval)
-      const nextCandidates = [
-        { id: `candidate-a-${Date.now()}`, label: "还原候选 A", src: "/assets/layout-square-1.png", status: "success" },
-        { id: `candidate-b-${Date.now()}`, label: "还原候选 B", src: "/assets/layout-square-2.png", status: "success" },
-      ]
+      const nextGroups = learningGroups.map((group) => retryGroupId && group.id !== retryGroupId ? group : { ...group, status: "pending", candidates: group.verificationGroupId && !retryGroupId ? [] : createLearningCandidates(group.id), verificationGroupId: retryGroupId ? "" : group.verificationGroupId })
+      const nextCandidates = nextGroups.flatMap((group) => group.candidates)
+      setLearningGroups(nextGroups)
+      setRetryGroupId(null)
       setCandidates(nextCandidates)
       setTaskProgress(100)
       setTaskStatus("success")
       setStep(4)
       setMaxStep(4)
-      persistProduct({ status: "pending_confirmation", candidates: nextCandidates, taskProgress: 100 })
+      persistProduct({ status: nextGroups.some((group) => group.status === "confirmed") ? "confirmed" : "pending_confirmation", learningGroups: nextGroups, retryGroupId: null, candidates: nextCandidates, taskProgress: 100 })
     }, 2200)
     return () => { window.clearInterval(interval); window.clearTimeout(timer) }
-  }, [persistProduct, taskStatus])
+  }, [persistProduct, taskStatus, learningGroups, retryGroupId])
 
   function saveDraft() {
-    persistProduct({ status: step === 1 ? "draft" : step === 2 ? "information_review" : taskStatus === "running" ? "restoring" : "pending_confirmation", taskProgress })
+    persistProduct({ status: learningGroups.some((group) => group.status === "confirmed") ? "confirmed" : step === 1 ? "draft" : step === 2 ? "information_review" : taskStatus === "running" ? "restoring" : "pending_confirmation", taskProgress })
     setToast("草稿已保存，可以从“我创建的”继续处理。")
   }
 
   function nextStep() {
     if (step === 1) {
+      if (inputLocked) { setStep(2); return }
       if (!images.length) return setToast("请至少添加一张能够看清商品完整外形的图片。")
       if (!name.trim()) return setToast("请填写商品名称。")
-      persistProduct({ status: "information_review" })
+      const grouped = learningGroups.length ? learningGroups : buildLearningGroups(images)
+      setLearningGroups(grouped)
+      persistProduct({ status: "information_review", learningGroups: grouped })
       setStep(2)
       setMaxStep((current) => Math.max(current, 2))
       return
     }
     if (step === 2) {
-      persistProduct({ status: "restoring", taskProgress: 0 })
+      if (candidates.length) { setStep(4); setMaxStep(4); return }
+      if (!learningGroups.length || learningGroups.some((group) => !group.label.trim() || !group.evidenceIds.length)) return setToast("每项学习内容需要名称和至少一张证据图片。")
+      const plannedGroups = planLearningVerification(learningGroups)
+      setLearningGroups(plannedGroups)
+      persistProduct({ status: "restoring", taskProgress: 0, learningGroups: plannedGroups })
       setStep(3)
       setMaxStep((current) => Math.max(current, 3))
       setTaskProgress(0)
@@ -241,21 +263,45 @@ function ProductLearningSession({ resumeId, initialProduct }) {
     setFacts((current) => current.map((fact) => fact.id === factId ? { ...fact, ...values } : fact))
   }
 
+  function updateGroup(groupId, action, candidateId) {
+    if (action === "retry") {
+      setRetryGroupId(groupId)
+      setTaskProgress(0)
+      setTaskStatus("running")
+      setStep(3)
+      const nextGroups = learningGroups.map((group) => group.id === groupId ? { ...group, status: "running" } : group)
+      setLearningGroups(nextGroups)
+      persistProduct({ learningGroups: nextGroups, retryGroupId: groupId, taskProgress: 0, status: nextGroups.some((group) => group.status === "confirmed") ? "confirmed" : "restoring" })
+      return
+    }
+    const next = updateLearningGroup(buildProduct(), groupId, action, candidateId)
+    setLearningGroups(next.learningGroups)
+    setCandidates(next.candidates)
+    const nextVersions = [...versions, { id: `version-${Date.now()}`, label: "分项确认版本", learningGroups: structuredClone(next.learningGroups), images: structuredClone(next.images), note: "保留各项证据与确认范围", createdAt: new Date().toISOString() }]
+    setVersions(nextVersions)
+    persistProduct({ ...next, versions: nextVersions })
+    setToast("本项已确认，其他内容可继续核对。")
+  }
+
   function confirmProduct() {
-    if (!selectedCandidateId) return setToast("请先选择一张还原候选图。")
-    const product = persistProduct({ status: "pending_confirmation", candidates })
-    updateStoredProduct(product.id, (current) => transitionProduct(current, "confirm", { candidateId: selectedCandidateId, at: "2026-09-02 16:35" }))
+    if (!learningGroups.some((group) => group.status === "confirmed")) return setToast("请至少确认一项还原结果。")
+    const product = persistProduct({ status: "confirmed" })
     router.push(`/products/${product.id}?confirmed=1`)
   }
 
   function submitCorrection(correction) {
-    const product = persistProduct({ status: "restoring", taskKind: "correction", candidates })
-    updateStoredProduct(product.id, (current) => transitionProduct(current, "correction", { correction: { id: `correction-${Date.now()}`, candidateId: correctionCandidate.id, ...correction, createdAt: "2026-09-02 16:32" }, at: "2026-09-02 16:32" }))
+    const groupId = correctionCandidate.groupId
+    const next = updateLearningGroup(buildProduct(), groupId, "correct")
+    const added = correction.evidenceImages || []
+    next.images = [...images, ...added]
+    next.learningGroups = next.learningGroups.map((group) => group.id === groupId ? { ...group, evidenceIds: [...group.evidenceIds, ...added.map((image) => image.id)] } : group)
+    setImages(next.images)
+    setLearningGroups(next.learningGroups)
+    const nextCorrections = [...corrections, { id: `correction-${Date.now()}`, groupId, candidateId: correctionCandidate.id, ...correction, createdAt: new Date().toISOString() }]
+    setCorrections(nextCorrections)
+    persistProduct({ ...next, corrections: nextCorrections })
     setCorrectionCandidate(null)
-    setTaskProgress(0)
-    setTaskStatus("running")
-    setStep(3)
-    setToast("纠错信息已提交，正在重新生成两张候选图。")
+    setToast("本项已标记需纠正，可补充资料或仅重新还原此项；其他确认结果保留。")
   }
 
   return (
@@ -271,19 +317,21 @@ function ProductLearningSession({ resumeId, initialProduct }) {
       <WorkbenchPanel>
         <StepHeader step={step} maxStep={maxStep} onChange={setStep} />
         <WorkbenchScroll>
-          {step === 1 && <SourceStep inputMode={inputMode} setInputMode={setInputMode} name={name} setName={setName} category={category} setCategory={setCategory} notes={notes} setNotes={setNotes} sourceUrl={sourceUrl} setSourceUrl={setSourceUrl} linkStatus={linkStatus} importLink={importLink} images={images} setImages={setImages} onOpenPicker={() => setPickerOpen(true)} onLocalFiles={handleLocalFiles} locked={inputLocked} />}
+          {step === 1 && <SourceStep inputMode={inputMode} setInputMode={setInputMode} name={name} setName={setName} category={category} setCategory={setCategory} notes={notes} setNotes={setNotes} sourceUrl={sourceUrl} setSourceUrl={setSourceUrl} linkStatus={linkStatus} importLink={importLink} images={images} setImages={(value) => { setImages(value); setLearningGroups([]) }} onOpenPicker={() => setPickerOpen(true)} onLocalFiles={handleLocalFiles} locked={inputLocked} />}
           {step === 2 && <InformationStep name={name} category={category} notes={notes} setNotes={setNotes} facts={facts} coverage={coverage} onChange={updateFact} onEvidence={(fact) => setPreviewIndex(Math.max(0, images.findIndex((image) => fact.evidenceIds.includes(image.id))))} locked={inputLocked} />}
+          {step === 2 && <LearningGroupEditor groups={learningGroups} images={images} onChange={setLearningGroups} locked={inputLocked} />}
           {step === 3 && <RestoreSettings images={images} coverage={coverage} />}
           {step === 4 && <ConfirmationSummary productName={name} coverage={coverage} />}
           {step === 3 && <WorkbenchModule title={getOutputTitle(step)} hint={`步骤 ${step} / 4`}><p className="mb-3 text-xs leading-5" style={{ color: "var(--text-secondary)" }}>{getOutputDescription(step)}</p><RestoreOutput status={taskStatus} progress={taskProgress} candidates={candidates} /></WorkbenchModule>}
-          {step === 4 && <WorkbenchModule title={getOutputTitle(step)} hint={`步骤 ${step} / 4`}><p className="mb-3 text-xs leading-5" style={{ color: "var(--text-secondary)" }}>{getOutputDescription(step)}</p><div className="rounded-lg bg-[var(--info-bg)] p-3 text-sm leading-6 text-[var(--text-body)]"><strong className="text-[var(--text-title)]">确认标准：</strong>商品类型、整体形态、比例、结构、主色和关键标识必须仍是同一个可售视觉 SKU。</div><div className="mt-3"><CandidateGrid candidates={candidates} selectedId={selectedCandidateId} onSelect={setSelectedCandidateId} onPreview={(candidate) => setPreviewIndex(images.length + candidates.indexOf(candidate))} /></div><div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3" style={{ borderColor: "var(--border-base)" }}><span className="text-sm text-[var(--text-secondary)]">两张候选都不合格时，可圈选具体差异并补充佐证。</span><WorkbenchButton variant="soft" disabled={!selectedCandidateId} onClick={() => setCorrectionCandidate(candidates.find((candidate) => candidate.id === selectedCandidateId))}>圈选纠错</WorkbenchButton></div></WorkbenchModule>}
+          {step === 4 && <LearningGroupResults product={productSnapshot} editable onUpdate={updateGroup} onCorrect={setCorrectionCandidate} onPreview={(image) => setPreviewIndex([...images, ...candidates].findIndex((item) => item.id === image.id))} />}
+
         </WorkbenchScroll>
         <WorkbenchFooter className="justify-between">
           <WorkbenchButton variant="ghost" disabled={step === 1 || taskStatus === "running"} onClick={() => setStep((current) => current - 1)}><ChevronLeft size={15} />上一步</WorkbenchButton>
-          {step < 3 && <WorkbenchButton onClick={nextStep}>{step === 1 ? "确认资料" : "开始还原"}<ChevronRight size={15} /></WorkbenchButton>}
-          {step === 3 && taskStatus === "running" && <WorkbenchButton variant="ghost" onClick={() => { setTaskStatus("cancelled"); persistProduct({ status: "information_review", taskProgress }) }}><StopCircle size={15} />终止任务</WorkbenchButton>}
+          {step < 3 && <WorkbenchButton onClick={nextStep}>{step === 1 ? "确认资料" : candidates.length ? "查看还原结果" : "开始还原"}<ChevronRight size={15} /></WorkbenchButton>}
+          {step === 3 && taskStatus === "running" && <WorkbenchButton variant="ghost" onClick={() => { setTaskStatus("cancelled"); const nextGroups = learningGroups.map((group) => group.status === "running" ? { ...group, status: "needs_correction" } : group); setLearningGroups(nextGroups); persistProduct({ learningGroups: nextGroups, status: nextGroups.some((group) => group.status === "confirmed") ? "confirmed" : "information_review", taskProgress }) }}><StopCircle size={15} />终止任务</WorkbenchButton>}
           {step === 3 && taskStatus === "cancelled" && <WorkbenchButton onClick={() => setTaskStatus("running")}><Sparkles size={15} />再次还原</WorkbenchButton>}
-          {step === 4 && <WorkbenchButton disabled={!selectedCandidateId} onClick={confirmProduct}><Check size={15} />确认商品</WorkbenchButton>}
+          {step === 4 && <WorkbenchButton disabled={!learningGroups.some((group) => group.status === "confirmed")} onClick={confirmProduct}><Check size={15} />保存并使用已确认部分</WorkbenchButton>}
         </WorkbenchFooter>
       </WorkbenchPanel>
 
@@ -294,7 +342,7 @@ function ProductLearningSession({ resumeId, initialProduct }) {
         </WorkbenchScroll>
       </WorkbenchPanel>}
 
-      {pickerOpen && <AssetPickerModal title="选择商品图片" description="选择完整外观、多角度、结构细节或材质特写。" max={16} personalAssets={demoProductAssets} teamAssets={demoProductAssets.slice(1)} publicAssets={demoProductAssets.slice(2)} onClose={() => setPickerOpen(false)} onConfirm={(assets) => { setImages((current) => [...current, ...assets].filter((image, index, all) => all.findIndex((item) => item.id === image.id) === index).slice(0, 16)); setPickerOpen(false) }} />}
+      {pickerOpen && <AssetPickerModal title="选择商品图片" description="选择完整外观、多角度、结构细节或材质特写。" max={16} personalAssets={demoProductAssets} teamAssets={demoProductAssets.slice(1)} publicAssets={demoProductAssets.slice(2)} onClose={() => setPickerOpen(false)} onConfirm={(assets) => { setImages((current) => [...current, ...assets].filter((image, index, all) => all.findIndex((item) => item.id === image.id) === index).slice(0, 16)); setLearningGroups([]); setPickerOpen(false) }} />}
       {previewIndex !== null && <ImagePreviewModal images={[...images, ...candidates.filter((candidate) => candidate.src)]} index={previewIndex} setIndex={setPreviewIndex} getSrc={(image) => image.src} getName={(image) => image.title || image.label || image.name} onClose={() => setPreviewIndex(null)} />}
       {pendingImport && <ImportReplaceDialog onKeep={() => setPendingImport(null)} onReplace={replaceImportedInfo} />}
       {correctionCandidate && <ProductCorrectionDialog product={productSnapshot} candidate={correctionCandidate} onClose={() => setCorrectionCandidate(null)} onSubmit={submitCorrection} />}
@@ -340,9 +388,9 @@ function SourceStep({ inputMode, setInputMode, name, setName, category, setCateg
       </div>}
       <div className="mb-3 rounded-lg border bg-[var(--gray-50)] p-3" style={{ borderColor: "var(--border-base)" }}>
         <strong className="block text-xs font-semibold text-[var(--text-title)]">图片上传建议（选填）</strong>
-        <p className="mt-1 text-xs leading-5 text-[var(--text-secondary)]">建议包含：正面 / 背面 / 侧面 / 展开图 / 结构细节 / 材质花纹特写；缺少某个角度也可以继续。</p>
+        <p className="mt-1 text-xs leading-5 text-[var(--text-secondary)]">建议包含：正面 / 背面 / 侧面 / 展开图 / 结构细节 / 材质花纹特写；缺少某个角度也可以继续。可直接选择图片类型，未标注图片由系统分析学习。</p>
       </div>
-      <ImageQueueModule title="商品图片" images={images} max={16} accept="image/jpeg,image/png,image/webp" assetTitle="从素材库选择" assetSub="个人/团体/公共图片" uploadTitle="本地上传" uploadSub="点击选择或 Ctrl+V 粘贴" primaryTitle="标准锚点" getSrc={(image) => image.src} getName={(image) => image.title || image.name} readOnly={locked} onOpenAssetPicker={onOpenPicker} onLocalImages={onLocalFiles} onRemove={(index) => setImages((current) => current.filter((_, itemIndex) => itemIndex !== index))} onRefresh={onOpenPicker} onReorder={setImages} />
+      <ImageQueueModule title="商品图片" images={images} max={16} accept="image/jpeg,image/png,image/webp" assetTitle="从素材库选择" assetSub="个人/团体/公共图片" uploadTitle="本地上传" uploadSub="点击选择或 Ctrl+V 粘贴" primaryTitle="商品证据" getSrc={(image) => image.src} getName={(image) => image.title || image.name} readOnly={locked} renderItemExtra={(image) => <label className="mt-2 block text-xs text-[var(--text-secondary)]">视角 / 状态 / 细节<select aria-label="图片学习内容" disabled={locked} value={["未标注", "正面", "背面", "侧面", "展开图", "结构细节", "材质花纹"].includes(image.learningLabels || image.learningLabel || image.type) ? (image.learningLabels || image.learningLabel || image.type) : "未标注"} onChange={(event) => { setImages((current) => current.map((item) => item.id === image.id ? { ...item, learningLabel: event.target.value, learningLabels: event.target.value } : item)) }} className="mt-1 min-h-9 w-full rounded border bg-white px-2 text-xs" style={{ borderColor: "var(--border-base)" }}><option value="未标注">未标注</option><option value="正面">正面</option><option value="背面">背面</option><option value="侧面">侧面</option><option value="展开图">展开图</option><option value="结构细节">结构细节</option><option value="材质花纹">材质花纹</option></select></label>} onOpenAssetPicker={onOpenPicker} onLocalImages={onLocalFiles} onRemove={(index) => setImages((current) => current.filter((_, itemIndex) => itemIndex !== index))} onRefresh={onOpenPicker} onReorder={setImages} />
       <label className="mt-4 block">
         <span className="mb-1 block text-xs font-semibold text-[var(--text-title)]">商品参数与补充描述</span>
         <textarea value={notes} onChange={(event) => setNotes(event.target.value)} rows={5} placeholder={"正面：新中式丝质款面料（有丝质的光泽感）\n背面：珊瑚绒亲肤面料\n尺寸：120cm*28cm(厚度为5cm)，其中盐袋部分（65cm*28cm)，两侧绑带分别长27.5cm"} disabled={locked} className="mt-2 w-full resize-y rounded-lg border p-3 text-sm leading-6 text-[var(--text-body)] outline-none disabled:cursor-not-allowed disabled:bg-[var(--gray-50)]" style={{ borderColor: "var(--border-base)" }} />
@@ -356,16 +404,16 @@ function InformationStep({ name, category, notes, setNotes, facts, coverage, onC
 }
 
 function RestoreSettings({ images, coverage }) {
-  return <><WorkbenchModule title="还原设置"><dl className="grid grid-cols-[86px_1fr] gap-2 text-sm"><dt className="text-[var(--text-secondary)]">候选数量</dt><dd className="font-semibold text-[var(--text-title)]">每轮 2 张</dd><dt className="text-[var(--text-secondary)]">还原角度</dt><dd className="text-[var(--text-body)]">沿用证据最完整的原始角度</dd><dt className="text-[var(--text-secondary)]">背景</dt><dd className="text-[var(--text-body)]">白色或中性背景</dd><dt className="text-[var(--text-secondary)]">约束</dt><dd className="text-[var(--text-body)]">不生成缺少证据的隐藏结构</dd></dl></WorkbenchModule><WorkbenchModule title="任务输入" hint={`${images.length} 张图片`}><CoverageSummary coverage={coverage} /></WorkbenchModule></>
+  return <><WorkbenchModule title="还原设置"><dl className="grid grid-cols-[86px_1fr] gap-2 text-sm"><dt className="text-[var(--text-secondary)]">候选数量</dt><dd className="font-semibold text-[var(--text-title)]">每组 2 张</dd><dt className="text-[var(--text-secondary)]">还原角度</dt><dd className="text-[var(--text-body)]">按本次学习内容分别还原</dd><dt className="text-[var(--text-secondary)]">背景</dt><dd className="text-[var(--text-body)]">白色或中性背景</dd><dt className="text-[var(--text-secondary)]">约束</dt><dd className="text-[var(--text-body)]">不生成缺少证据的隐藏结构</dd></dl></WorkbenchModule><WorkbenchModule title="任务输入" hint={`${images.length} 张图片`}><CoverageSummary coverage={coverage} /></WorkbenchModule></>
 }
 
 function ConfirmationSummary({ productName, coverage }) {
-  return <><WorkbenchModule title="待确认商品"><strong className="block text-sm text-[var(--text-title)]">{productName}</strong><div className="mt-3"><CoverageSummary coverage={coverage} /></div></WorkbenchModule><WorkbenchModule title="确认后"><p className="text-sm leading-6 text-[var(--text-body)]">选中图将成为商品确认图并保留在个人库；确认后可提交入团队审批，审批通过后再按组织范围开放。</p></WorkbenchModule></>
+  return <><WorkbenchModule title="待确认商品"><strong className="block text-sm text-[var(--text-title)]">{productName}</strong><div className="mt-3"><CoverageSummary coverage={coverage} /></div></WorkbenchModule><WorkbenchModule title="确认后"><p className="text-sm leading-6 text-[var(--text-body)]">按项保存商品确认结果，至少确认一项即可使用；其余内容可继续学习。团队与公共发布仍需审批。</p></WorkbenchModule></>
 }
 
 function EvidencePreview({ images, onPreview }) {
   if (!images.length) return <div className="grid min-h-80 place-items-center rounded-lg border border-dashed text-center" style={{ borderColor: "var(--border-base)" }}><div><SquareStack size={34} className="mx-auto text-[var(--text-disabled)]" /><strong className="mt-3 block text-base text-[var(--text-title)]">等待添加商品图片</strong><p className="mt-1 text-sm text-[var(--text-secondary)]">至少添加一张能够看清商品完整外形的图片。</p></div></div>
-  return <><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{images.map((image, index) => <button key={image.id || image.src} type="button" onClick={() => onPreview(index)} className="overflow-hidden rounded-lg border bg-white text-left" style={{ borderColor: index === 0 ? "var(--brand-primary)" : "var(--border-base)" }}><div className="aspect-square bg-[var(--gray-100)]"><SafeImage src={image.src} alt={image.title || image.name} className="h-full w-full object-contain" /></div><div className="border-t p-2.5" style={{ borderColor: "var(--border-light)" }}><strong className="block truncate text-xs text-[var(--text-title)]">{image.title || image.name}</strong><span className="mt-1 block text-[11px] text-[var(--text-secondary)]">{index === 0 ? "标准还原锚点" : image.type || "待 AI 分类"}</span></div></button>)}</div><div className="rounded-lg bg-[var(--warning-bg)] p-3 text-sm leading-6 text-[var(--text-body)]"><strong className="text-[var(--warning)]">资料提示：</strong>当前未看到商品背面，无法确认背面结构；仍可继续商品还原。</div></>
+  return <><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{images.map((image, index) => <button key={image.id || image.src} type="button" onClick={() => onPreview(index)} className="overflow-hidden rounded-lg border bg-white text-left" style={{ borderColor: index === 0 ? "var(--brand-primary)" : "var(--border-base)" }}><div className="aspect-square bg-[var(--gray-100)]"><SafeImage src={image.src} alt={image.title || image.name} className="h-full w-full object-contain" /></div><div className="border-t p-2.5" style={{ borderColor: "var(--border-light)" }}><strong className="block truncate text-xs text-[var(--text-title)]">{image.title || image.name}</strong><span className="mt-1 block text-[11px] text-[var(--text-secondary)]">{index === 0 ? "商品外观证据" : image.type || "待 AI 分类"}</span></div></button>)}</div><div className="rounded-lg bg-[var(--warning-bg)] p-3 text-sm leading-6 text-[var(--text-body)]"><strong className="text-[var(--warning)]">资料提示：</strong>根据已上传资料确认学习范围，未展示的视角或结构不自动补全。</div></>
 }
 
 function RestoreOutput({ status, progress, candidates }) {
@@ -377,7 +425,7 @@ function RestoreOutput({ status, progress, candidates }) {
 function getResumeStep(status) {
   if (["information_review", "needs_information"].includes(status)) return 2
   if (status === "restoring") return 3
-  if (["pending_confirmation", "partial_success"].includes(status)) return 4
+  if (["confirmed", "pending_confirmation", "partial_success"].includes(status)) return 4
   return 1
 }
 
@@ -386,5 +434,5 @@ function getOutputTitle(step) {
 }
 
 function getOutputDescription(step) {
-  return ["", "AI 将整理图片、识别类型并指出资料缺口", "逐项核对事实、推断和待补充信息", "基于同一商品事实与证据生成两张候选图", "选择可代表同一视觉 SKU 的商品还原图"][step]
+  return ["", "AI 将整理图片、识别类型并指出资料缺口", "逐项核对事实、推断和待补充信息", "按学习分组生成候选，失败项可单独重试", "逐项核对同一商品的视角、状态与细节，允许部分可用"][step]
 }

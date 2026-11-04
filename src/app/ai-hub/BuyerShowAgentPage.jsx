@@ -26,6 +26,7 @@ import SafeImage from "@/components/SafeImage"
 import AssetPickerModal from "@/components/workbench/AssetPickerModal"
 import ImageQueueModule from "@/components/workbench/ImageQueueModule"
 import ImagePreviewModal from "@/components/workbench/ImagePreviewModal"
+import { getLearningSummary } from "@/lib/product-prototype.mjs"
 import ProductPickerModal, { getProductReferenceImage } from "@/components/workbench/ProductPickerModal"
 import PromptPickerModal from "@/components/workbench/PromptPickerModal"
 import RegionMaskEditor from "@/components/workbench/RegionMaskEditor"
@@ -317,7 +318,7 @@ export default function BuyerShowAgentPage() {
         <WorkbenchPanelHead title="创作输入" description="按顺序完成商品、补充图片、提示词和输出设置。" />
         <WorkbenchScroll gap={12}>
           <WorkbenchModule title="1. 选择商品" hint="必填">
-            <ProductSelection product={draft.product} error={errors.product} onOpen={() => setProductPickerOpen(true)} />
+            <ProductSelection product={draft.product} error={errors.product} onOpen={() => setProductPickerOpen(true)} /><p className="mt-2 text-xs leading-5 text-[var(--warning)]">{getLearningSummary(draft.product)}</p>
           </WorkbenchModule>
 
           <div className="buyer-show-agent-evidence">

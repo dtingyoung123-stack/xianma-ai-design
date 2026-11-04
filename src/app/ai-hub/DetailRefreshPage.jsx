@@ -7,6 +7,7 @@ import AssetPickerModal from "@/components/workbench/AssetPickerModal"
 import ImagePreviewModal from "@/components/workbench/ImagePreviewModal"
 import PromptPickerModal from "@/components/workbench/PromptPickerModal"
 import ResultLocalEditDialog from "@/components/workbench/ResultLocalEditDialog"
+import { getLearningSummary } from "@/lib/product-prototype.mjs"
 import ProductPickerModal, { getProductReferenceImage } from "@/components/workbench/ProductPickerModal"
 import WorkbenchPickerDialog from "@/components/workbench/WorkbenchPickerDialog"
 import WorkbenchPromptEditor from "@/components/workbench/WorkbenchPromptEditor"
@@ -252,7 +253,7 @@ export default function DetailRefreshPage() {
 
           <WorkbenchModule title="替换商品" hint="可选">
             <div className="grid gap-3 lg:grid-cols-2">
-              <ReplacementProductSource product={selectedProduct} onOpen={() => setProductPickerOpen(true)} onClear={() => setSelectedProduct(null)} />
+              <ReplacementProductSource product={selectedProduct} onOpen={() => setProductPickerOpen(true)} onClear={() => setSelectedProduct(null)} /><p className="mt-2 text-xs leading-5 text-[var(--warning)]">{getLearningSummary(selectedProduct)}</p>
               <ReplacementImageSource images={replacementImages} onOpen={() => { setAssetPickerMode("replacement"); setAssetPickerOpen(true) }} onClear={() => setReplacementImages([])} />
             </div>
             <div className="mt-3 flex items-start gap-2 rounded-lg bg-[var(--info-bg)] px-3 py-2 text-xs leading-5 text-[var(--text-body)]"><CircleAlert size={14} className="mt-0.5 shrink-0 text-[var(--info)]" />{selectedProduct ? "商品智库已确认信息优先，上传商品图片作为额外参考。" : replacementImages.length ? "将按上传商品图片替换原商品。" : "未选择替换来源，将保持原商品，仅焕新视觉、人物、背景与场景。"}</div>
