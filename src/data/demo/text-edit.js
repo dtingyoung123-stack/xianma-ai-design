@@ -13,9 +13,9 @@ export const textEditDemoAsset = {
   category: "家居电器",
   tags: ["英文", "卖点图"],
   demoTextLayers: [
-    { id: "text-1", sourceText: "LARGE CAPACITY", replacement: "LARGE TANK", x: 72.4, y: 27.3, width: 23.8, height: 6.4 },
-    { id: "text-2", sourceText: "SMART CONTROL", replacement: "SMART DISPLAY", x: 72.1, y: 58.8, width: 24.9, height: 6.4 },
-    { id: "text-3", sourceText: "COOL MIST", replacement: "FINE MIST", x: 76.1, y: 90.0, width: 18.9, height: 5.8 },
+    { id: "text-1", sourceText: "LARGE CAPACITY", replacement: "", x: 72.5, y: 28.1, width: 26, height: 3.8, demoFontSize: 15 },
+    { id: "text-2", sourceText: "SMART CONTROL", replacement: "", x: 72.5, y: 60.6, width: 26, height: 3.8, demoFontSize: 15 },
+    { id: "text-3", sourceText: "COOL MIST", replacement: "", x: 76.5, y: 90.8, width: 18, height: 3.8, demoFontSize: 15 },
   ],
 }
 
