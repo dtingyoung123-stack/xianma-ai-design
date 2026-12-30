@@ -3,7 +3,7 @@
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { useEffect, useState } from "react"
-import { Bell, CheckCircle2, Coins, KeyRound, LogOut, Menu, Palette, RefreshCw, X } from "lucide-react"
+import { Bell, BookOpen, CheckCircle2, Coins, KeyRound, LogOut, Menu, Palette, RefreshCw, X } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useSidebar } from "./LayoutClient"
 import { topNavItems } from "@/config/navigation"
@@ -161,6 +161,9 @@ export default function Topbar() {
             <div className="p-1.5">
               <DropdownMenuItem render={<Link href="/points" />} className="h-9 gap-2 px-2.5">
                 <Coins />积分中心
+              </DropdownMenuItem>
+              <DropdownMenuItem render={<Link href="/help-docs" />} className="h-9 gap-2 px-2.5">
+                <BookOpen />帮助文档
               </DropdownMenuItem>
               <DropdownMenuItem className="h-9 gap-2 px-2.5">
                 <KeyRound />修改密码

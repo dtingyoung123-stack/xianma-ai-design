@@ -11,6 +11,7 @@ import {
 // Navigation is the single source of truth for labels, routes, and hierarchy.
 export const topNavItems = [
   { key: "home", label: "工作台", href: "/home", match: (pathname) => pathname === "/home" },
+  { key: "viral", label: "爆款中心", href: "/viral-materials", match: (pathname) => pathname.startsWith("/viral-materials") },
   { key: "tools", label: "工具中心", href: "/image-tools", match: (pathname) => pathname.startsWith("/image-tools") },
   { key: "capability", label: "能力中心", href: "/ai-hub", match: (pathname) => pathname.startsWith("/ai-hub") },
   { key: "canvas", label: "无限画布", href: "/ai-canvas", match: (pathname) => pathname.startsWith("/ai-canvas") },
@@ -18,7 +19,6 @@ export const topNavItems = [
   { key: "materials", label: "素材库", href: "/materials", match: (pathname) => pathname.startsWith("/materials") },
   { key: "prompts", label: "提示词库", href: "/prompts", match: (pathname) => pathname.startsWith("/prompts") },
   { key: "history", label: "历史记录", href: "/history", match: (pathname) => pathname.startsWith("/history") },
-  { key: "help", label: "帮助文档", href: "/help-docs", match: (pathname) => pathname.startsWith("/help-docs") },
 ]
 
 export const navGroups = [
@@ -62,6 +62,7 @@ export const adminItems = [
 
 export const routeMeta = {
   "/home": { label: "工作台", section: "工作台", status: "ready" },
+  "/viral-materials": { label: "爆款中心", section: "爆款中心", status: "prototype" },
   "/image-tools/expert": { label: "专家模式", section: "生图工具", status: "prototype" },
   "/image-tools/text-edit": { label: "一键改字", section: "生图工具", status: "prototype" },
   "/image-tools/subject-replace": { label: "主体替换", section: "生图工具", status: "prototype" },
